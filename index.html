@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Moksh Ultimate 2D - Full</title>
+  <!-- Phaser 3 -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.55.2/dist/phaser.min.js"></script>
+  <style>
+    body { margin:0; background:#061024; color:#fff; font-family: "Arial", sans-serif; direction: rtl; }
+    #game-container { width:100%; height:100vh; display:flex; align-items:center; justify-content:center; }
+    .hint { position: fixed; bottom: 8px; left: 8px; color: #ddd; font-size: 12px; z-index:1000; }
+  </style>
+</head>
+<body>
+<div id="game-container"></div>
+<div class="hint">الحركة: أسهم أو WASD — القفز: ↑ أو W — إطلاق: Space — للموبايل استخدم الأزرار في الشاشة</div>
+
+<script>
+/* --------------------------------------------------
+   Moksh Ultimate 2D — Full single-file Phaser game
+   Features: Menu, Settings, LevelSelect(10), Levels,
+             Player (move/jump/shoot), Enemies, HP,
+             Collectibles to finish, Save in localStorage,
+             Music & SFX, Mini-map, Mobile touch controls
+   -------------------------------------------------- */
+
+const STORAGE_KEY = 'moksh_ultimate_progress_v1';
+const DEFAULT_PROGRESS = {
+  unlockedLevel: 1,
+  volume: 0.6,
+  controls: 'arrows', // 'arrows' or 'wasd'
+  musicOn: true
+};
+
+// ---------- Levels definitions (10 distinct) ----------
+const LEVELS = [
+  { id:1, name:"مستوى 1", seed: 101, stars:4, enemies:0, enemySpeed:0, timeLimit:0 },
+  { id:2, name:"مستوى 2", seed: 202, stars:5, enemies:1, enemySpeed:60, timeLimit:0 },
+  { id:3, name:"مستوى 3", seed: 303, stars:5, enemies:1, enemySpeed:80, timeLimit:0 },
+  { id:4, name:"مستوى 4", seed: 404, stars:6, enemies:2, enemySpeed:90, timeLimit:0 },
+  { id:5, name:"مستوى 5", seed: 505, stars:6, enemies:2, enemySpeed:110, timeLimit:0 },
+  { id:6, name:"مستوى 6", seed: 606, stars:7, enemies:3, enemySpeed:120, timeLimit:0 },
+  { id:7, name:"مستوى 7", seed: 707, stars:7, enemies:3, enemySpeed:140, timeLimit:0 },
+  { id:8, name:"مستوى 8", seed: 808, stars:8, enemies:4, enemySpeed:150, timeLimit:0 },
+  { id:9, name:"مستوى 9", seed: 909, stars:8, enemies:4, enemySpeed:170, timeLimit:0 },
+  { id:10, name:"مستوى 10", seed: 1001, stars:9, enemies:5, enemySpeed:190, timeLimit:0 }
+];
+
+// ---------- Progress handling ----------
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {...DEFAULT_PROGRESS};
+    const obj = JSON.parse(raw);
+    return {...DEFAULT_PROGRESS, ...obj};
+  } catch(e) { return {...DEFAULT_PROGRESS}; }
+}
+function saveProgress(progress) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(progress)); } catch(e){}
+}
+let progress = loadProgress();
+
+// ---------- Phaser config ----------
+const config = {
+  type: Phaser.AUTO,
+  parent: 'game-container',
+  width: Math.min(1000, window.innerWidth),
+  height: Math.min(700, Math.round(window.innerHeight * 0.92)),
+  backgroundColor: '#061024',
+  physics: {
+    default: 'arcade',
+    arcade: { gravity: { y: 1000 }, debug: false }
+  },
+  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+  scene: [BootScene, MainMenu, SettingsScene, LevelSelectScene, LevelScene]
+};
+const game = new Phaser.Game(config);
+
+/* ------------------ BootScene ------------------ */
+function BootScene() { Phaser.Scene.call(this, { key: 'BootScene' }); }
+BootScene.prototype = Object.create(Phaser.Scene.prototype);
+BootScene.prototype.constructor = BootScene;
+BootScene.prototype.preload = function() {
+  // audio (pixabay free)
+  this.load.audio('bgm', 'https://cdn.pixabay.com/download/audio/2021/09/11/audio_06b0b8fe28.mp3?filename=technology-111020.mp3');
+  this.load.audio('sfx-collect', 'https://cdn.pixabay.com/download/audio/2021/08/04/audio_3d1a6d6d0e.mp3?filename=click-126140.mp3');
+  this.load.audio('sfx-hit', 'https://cdn.pixabay.com/download/audio/2021/08/04/audio_3d1a6d6d0e.mp3?filename=click-126140.mp3');
+  // images
+  this.load.image('platform', 'https://labs.phaser.io/assets/sprites/platform.png');
+  this.load.spritesheet('player', 'https://labs.phaser.io/assets/sprites/dude.png', { frameWidth:32, frameHeight:48 });
+  this.load.image('star', 'https://labs.phaser.io/assets/sprites/star.png');
+  this.load.image('enemy', 'https://labs.phaser.io/assets/sprites/red_ball.png');
+  this.load.image('bullet', 'https://labs.phaser.io/assets/sprites/bullet.png');
+  this.load.image('btn', 'https://labs.phaser.io/assets/ui/blue_button02.png');
+};
+BootScene.prototype.create = function() {
+  // Ensure progress exists
+  if (!progress) { progress = {...DEFAULT_PROGRESS}; saveProgress(progress); }
+  this.scene.start('MainMenu');
+};
+
+/* ------------------ MainMenu ------------------ */
+function MainMenu() { Phaser.Scene.call(this, { key:'MainMenu' }); }
+MainMenu.prototype = Object.create(Phaser.Scene.prototype);
+MainMenu.prototype.constructor = MainMenu;
+MainMenu.prototype.create = function() {
+  const w = this.scale.width, h = this.scale.height;
+  this.add.text(w/2, h*0.12, 'Moksh Ultimate 2D', { fontSize:'36px', color:'#fff', fontStyle:'bold'}).setOrigin(0.5);
+  this.add.text(w/2, h*0.185, 'لعبة 2D - حملة 10 مستويات', { fontSize:'14px', color:'#bbb' }).setOrigin(0.5);
+
+  const makeBtn = (x, y, text, cb) => {
+    const img = this.add.image(x,y,'btn').setInteractive().setScale(2.4,1.3);
+    const t = this.add.text(x,y,text,{ fontSize:'20px', color:'#000', fontWeight:'700' }).setOrigin(0.5);
+    img.on('pointerdown', cb);
+    img.on('pointerover', ()=> img.setTint(0xdddddd));
+    img.on('pointerout', ()=> img.clearTint());
+    return img;
+  };
+
+  makeBtn(w/2, h*0.36, 'Play', ()=> this.scene.start('LevelSelectScene'));
+  makeBtn(w/2, h*0.51, 'Settings', ()=> this.scene.start('SettingsScene'));
+  makeBtn(w/2, h*0.66, 'Credits / Quit', ()=> {
+    const hint = this.add.text(w/2, h*0.84, 'اشكر موكش على اللعبة! اغلق التبويب للخروج', { fontSize:'14px', color:'#f88' }).setOrigin(0.5);
+    this.time.delayedCall(2800, ()=> hint.destroy());
+  });
+
+  // progress summary
+  this.add.text(12,12, مستوى مفتوح حتى: ${progress.unlockedLevel}, { fontSize:'14px', color:'#ccc' });
+};
+
+/* ------------------ SettingsScene ------------------ */
+function SettingsScene() { Phaser.Scene.call(this, { key:'SettingsScene' }); }
+SettingsScene.prototype = Object.create(Phaser.Scene.prototype);
+SettingsScene.prototype.constructor = SettingsScene;
+SettingsScene.prototype.create = function() {
+  const w=this.scale.width, h=this.scale.height;
+  this.add.text(w/2, h*0.12, 'Settings', { fontSize:'30px', color:'#fff' }).setOrigin(0.5);
+
+  // Volume display
+  this.add.text(w*0.12, h*0.28, 'مستوى الصوت:', { fontSize:'20px', color:'#fff' }).setOrigin(0,0.5);
+  const volText = this.add.text(w*0.88, h*0.28, Math.round(progress.volume*100)+'%', { fontSize:'20px', color:'#ff0' }).setOrigin(1,0.5);
+
+  const plus = this.add.image(w*0.79, h*0.28, 'btn').setInteractive().setScale(0.9,0.6);
+  this.add.text(plus.x, plus.y, '+', { fontSize:'18px', color:'#000' }).setOrigin(0.5);
+  plus.on('pointerdown', ()=> {
+    progress.volume = Math.min(1, +(progress.volume + 0.1).toFixed(2));
+    volText.setText(Math.round(progress.volume*100)+'%');
+    saveProgress(progress);
+    applyVolumeToMusic(this);
+  });
+
+  const minus = this.add.image(w*0.23, h*0.28, 'btn').setInteractive().setScale(0.9,0.6);
+  this.add.text(minus.x, minus.y, '-', { fontSize:'18px', color:'#000' }).setOrigin(0.5);
+  minus.on('pointerdown', ()=> {
+    progress.volume = Math.max(0, +(progress.volume - 0.1).toFixed(2));
+    volText.setText(Math.round(progress.volume*100)+'%');
+    saveProgress(progress);
+    applyVolumeToMusic(this);
+  });
+
+  // Music toggle
+  this.add.text(w*0.12, h*0.38, 'موسيقى خلفية:', { fontSize:'20px', color:'#fff' }).setOrigin(0,0.5);
+  const musicBtn = this.add.image(w*0.5, h*0.38, 'btn').setInteractive().setScale(1.5,0.9);
+  const musicTxt = this.add.text(musicBtn.x, musicBtn.y, progress.musicOn ? 'تشغيل' : 'إيقاف', { fontSize:'18px', color:'#000' }).setOrigin(0.5);
+  musicBtn.on('pointerdown', ()=> {
+    progress.musicOn = !progress.musicOn;
+    musicTxt.setText(progress.musicOn ? 'تشغيل' : 'إيقاف');
+    saveProgress(progress);
+    applyVolumeToMusic(this);
+  });
+
+  // Controls selection
+  this.add.text(w*0.12, h*0.52, 'التحكم:', { fontSize:'20px', color:'#fff' }).setOrigin(0,0.5);
+  const arrowBtn = this.add.image(w*0.4, h*0.52, 'btn').setInteractive().setScale(1.4,0.9);
+  const wasdBtn  = this.add.image(w*0.65, h*0.52, 'btn').setInteractive().setScale(1.4,0.9);
+  const arrowTxt = this.add.text(arrowBtn.x, arrowBtn.y, 'الأسهم', { fontSize:'18px', color: progress.controls==='arrows' ? '#0b7' : '#000' }).setOrigin(0.5);
+  const wasdTxt  = this.add.text(wasdBtn.x, wasdBtn.y, 'WASD', { fontSize:'18px', color: progress.controls==='wasd' ? '#0b7' : '#000' }).setOrigin(0.5);
+  arrowBtn.on('pointerdown', ()=> { progress.controls='arrows'; arrowTxt.setColor('#0b7'); wasdTxt.setColor('#000'); saveProgress(progress); });
+  wasdBtn.on('pointerdown', ()=> { progress.controls='wasd'; wasdTxt.setColor('#0b7'); arrowTxt.setColor('#000'); saveProgress(progress); });
+
+  // Back button (styled)
+  const back = this.add.image(w/2, h*0.78, 'btn').setInteractive().setScale(2.4,1.3);
+  this.add.text(back.x, back.y, 'رجوع', { fontSize:'20px', color:'#000', fontWeight:'700' }).setOrigin(0.5);
+  back.on('pointerdown', ()=> { saveProgress(progress); applyVolumeToMusic(this); this.scene.start('MainMenu'); });
+
+  // Apply volume initially
+  applyVolumeToMusic(this);
+};
+
+function applyVolumeToMusic(scene) {
+  try {
+    // Update any playing music
+    if (scene && scene.sound) {
+      scene.sound.volume = progress.volume;
+      // also toggle music playback for persistent scenes if any
+      scene.sound.sounds.forEach(s => {
+        if (s.key === 'bgm') {
+          if (!progress.musicOn) { s.stop(); } else { s.setVolume(progress.volume); if (!s.isPlaying) s.play({loop:true}); }
+        }
+      });
+    }
+  } catch(e){}
+}
+
+/* ------------------ LevelSelectScene ------------------ */
+function LevelSelectScene() { Phaser.Scene.call(this, { key:'LevelSelectScene' }); }
+LevelSelectScene.prototype = Object.create(Phaser.Scene.prototype);
+LevelSelectScene.prototype.constructor = LevelSelectScene;
+LevelSelectScene.prototype.create = function() {
+  const w = this.scale.width, h = this.scale.height;
+  this.add.text(w/2, h*0.08, 'اختر مستوى', { fontSize:'28px', color:'#fff' }).setOrigin(0.5);
+
+  const cols = 5;
+  const paddingX = w * 0.06;
+  const paddingY = h * 0.16;
+  const gapX = (w - 2*paddingX) / cols;
+  const gapY = 110;
+
+  for (let i=0; i<LEVELS.length; i++) {
+    const lvl = LEVELS[i];
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = paddingX + col * gapX + gapX/2;
+    const y = paddingY + row * gapY;
+
+    const unlocked = progress.unlockedLevel >= lvl.id;
+    const btn = this.add.image(x, y, 'btn').setInteractive().setScale(1.6,1.0);
+    const label = this.add.text(x, y-6, المستوى ${lvl.id}, { fontSize:'18px', color:'#000', fontWeight:'700' }).setOrigin(0.5);
+    const name = this.add.text(x, y+24, lvl.name, { fontSize:'12px', color:'#fff' }).setOrigin(0.5);
+
+    if (!unlocked) {
+      btn.setTint(0x666666);
+      btn.disableInteractive();
+      this.add.text(x+28, y-18, '🔒', { fontSize:'18px' }).setOrigin(0.5);
+    } else {
+      btn.on('pointerdown', ()=> { this.scene.start('LevelScene', { levelId: lvl.id }); });
+      btn.on('pointerover', ()=> btn.setTint(0xbbddff));
+      btn.on('pointerout', ()=> btn.clearTint());
+    }
+  }
+
+  // back
+  const back = this.add.image(w/2, h*0.9, 'btn').setInteractive().setScale(2.2,1.3);
+  this.add.text(back.x, back.y, 'العودة للقائمة', { fontSize:'18px', color:'#000', fontWeight:'700' }).setOrigin(0.5);
+  back.on('pointerdown', ()=> this.scene.start('MainMenu'));
+};
+
+/* ------------------ LevelScene ------------------ */
+function LevelScene() { Phaser.Scene.call(this, { key:'LevelScene' }); }
+LevelScene.prototype = Object.create(Phaser.Scene.prototype);
+LevelScene.prototype.constructor = LevelScene;
+
+LevelScene.prototype.init = function(data) {
+  this.levelId = data.levelId || 1;
+  this.levelDef = LEVELS.find(l => l.id === this.levelId) || LEVELS[0];
+};
+
+LevelScene.prototype.create = function() {
+  const w = this.scale.width, h = this.scale.height;
+  // Background color per-level
+  const bgColorHex = Phaser.Display.Color.IntegerToColor( (this.levelDef.seed * 1234567) % 0xFFFFFF ).color;
+  // set camera background
+  this.cameras.main.setBackgroundColor(Phaser.Display.Color.RandomRGB());
+
+  // music
+  if (progress.musicOn) {
+    if (!this.scene.get('BootScene').musicInstance) {
+      // play bgm in this scene
+      this.music = this.sound.add('bgm', { loop:true, volume: progress.volume });
+      this.music.play();
+      // store globally on boot scene for reuse
+      this.scene.get('BootScene').musicInstance = this.music;
+    } else {
+      this.music = this.scene.get('BootScene').musicInstance;
+      this.music.setVolume(progress.volume);
+      if (!this.music.isPlaying && progress.musicOn) this.music.play({loop:true});
+    }
+  }
+
+  // platforms
+  this.platforms = this.physics.add.staticGroup();
+  // ground base
+  this.platforms.create(w/2, h-16, 'platform').setScale(2.4,1.0).refreshBody();
+
+  generatePlatforms(this, this.levelDef.seed, w, h);
+
+  // player
+  this.player = this.physics.add.sprite(80, h - 120, 'player').setScale(1);
+  this.player.setBounce(0.05);
+  this.player.setCollideWorldBounds(true);
+  this.player.body.setSize(20,40).setOffset(5,8);
+
+  // animations
+  this.anims.create({ key:'left', frames:this.anims.generateFrameNumbers('player', { start:0, end:3 }), frameRate:10, repeat:-1 });
+  this.anims.create({ key:'turn', frames:[{ key:'player', frame:4 }], frameRate:20 });
+  this.anims.create({ key:'right', frames:this.anims.generateFrameNumbers('player', { start:5, end:8 }), frameRate:10, repeat:-1 });
+
+  this.physics.add.collider(this.player, this.platforms);
+
+  // stars (collectibles)
+  this.stars = this.physics.add.group();
+  placeStars(this, this.levelDef.stars);
+
+  this.physics.add.collider(this.stars, this.platforms);
+  this.physics.add.overlap(this.player, this.stars, this.collectStar, null, this);
+
+  // bullets (player weapon)
+  this.bullets = this.physics.add.group({ classType: Phaser.Physics.Arcade.Image, runChildUpdate: true });
+  // enemies
+  this.enemies = this.physics.add.group();
+  for (let i=0;i<this.levelDef.enemies;i++) spawnEnemy(this, i);
+
+  this.physics.add.collider(this.enemies, this.platforms);
+  this.physics.add.collider(this.bullets, this.enemies, this.bulletHitEnemy, null, this);
+  this.physics.add.collider(this.player, this.enemies, this.playerHitEnemy, null, this);
+
+  // UI: hearts (HP), stars count, level name
+  this.maxHP = 3;
+  this.hp = this.maxHP;
+  this.hearts = [];
+  for (let i=0;i<this.maxHP;i++) {
+    const hx = 18 + i*30;
+    const heart = this.add.text(hx, 12, '❤', { fontSize:'22px', color:'#ff6b6b' }).setScrollFactor(0);
+    this.hearts.push(heart);
+  }
+  this.starCount = 0;
+  this.starText = this.add.text(18, 44, نجوم: 0/${this.levelDef.stars}, { fontSize:'16px', color:'#fff' }).setScrollFactor(0);
+  this.levelText = this.add.text(this.scale.width - 18, 12, ${this.levelDef.name}, { fontSize:'16px', color:'#fff' }).setOrigin(1,0).setScrollFactor(0);
+
+  // back button
+  const back = this.add.image(this.scale.width/2, this.scale.height - 36, 'btn').setInteractive().setScale(1.9,1.0).setScrollFactor(0);
+  this.add.text(back.x, back.y, 'العودة لاختيار المراحل', { fontSize:'16px', color:'#000' }).setOrigin(0.5).setScrollFactor(0);
+  back.on('pointerdown', ()=> {
+    // stop music if exists
+    if (this.music && this.music.isPlaying) { /* keep music running across scenes to be consistent */ }
+    this.scene.start('LevelSelectScene');
+  });
+
+  // camera follow & bounds
+  this.cameras.main.startFollow(this.player, true, 0.08, 0.08);
+  this.cameras.main.setBounds(0,0,this.scale.width*1.4,this.scale.height);
+
+  // controls
+  this.cursorKeys = this.input.keyboard.createCursorKeys();
+  this.keysWASD = this.input.keyboard.addKeys({ W:Phaser.Input.Keyboard.KeyCodes.W, A:Phaser.Input.Keyboard.KeyCodes.A, S:Phaser.Input.Keyboard.KeyCodes.S, D:Phaser.Input.Keyboard.KeyCodes.D, SPACE:Phaser.Input.Keyboard.KeyCodes.SPACE });
+
+  // touch controls
+  createTouchControls(this);
+
+  // mini-map
+  createMiniMap(this);
+};
+
+LevelScene.prototype.update = function(time, delta) {
+  // control selection
+  let left=false, right=false, up=false, shoot=false;
+  if (progress.controls === 'wasd') {
+    left = this.keysWASD.A.isDown; right = this.keysWASD.D.isDown; up = this.keysWASD.W.isDown; shoot = this.keysWASD.SPACE && this.keysWASD.SPACE.isDown;
+  } else {
+    left = this.cursorKeys.left.isDown; right = this.cursorKeys.right.isDown; up = this.cursorKeys.up.isDown; shoot = this.keysWASD.SPACE && this.keysWASD.SPACE.isDown;
+  }
+  // touch
+  if (this.touchLeft && this.touchLeft.isDown) left = true;
+  if (this.touchRight && this.touchRight.isDown) right = true;
+  if (this.touchJump && this.touchJump.isDown) up = true;
+  if (this.touchShoot && this.touchShoot.isDown) shoot = true;
+
+  // Movement
+  if (left) {
+    this.player.setVelocityX(-200);
+    this.player.anims.play('left', true);
+  } else if (right) {
+    this.player.setVelocityX(200);
+    this.player.anims.play('right', true);
+  } else {
+    this.player.setVelocityX(0);
+    this.player.anims.play('turn');
+  }
+  if (up && this.player.body.touching.down) this.player.setVelocityY(-450);
+
+  // shoot (simple cooldown)
+  if (!this.shootCooldown) this.shootCooldown = 0;
+  this.shootCooldown -= delta;
+  if (shoot && this.shootCooldown <= 0) {
+    this.shootBullet();
+    this.shootCooldown = 300; // ms
+  }
+
+  // enemies simple AI movement
+  this.enemies.children.iterate(e => {
+    if (!e) return;
+    if (!e.body) return;
+    // if stuck or no velocity, give velocity
+    if (Math.abs(e.body.velocity.x) < 10) {
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      e.setVelocityX(dir * (this.levelDef.enemySpeed || 80));
+    }
+  });
+
+  // update mini-map points
+  updateMiniMap(this);
+};
+
+// shoot bullet
+LevelScene.prototype.shootBullet = function() {
+  const b = this.bullets.get(this.player.x, this.player.y, 'bullet');
+  if (!b) return;
+  b.setActive(true).setVisible(true).setScale(0.6);
+  this.physics.world.enable(b);
+  b.body.setSize(8,8);
+  const dir = this.player.flipX ? -1 : 1;
+  b.setVelocityX(600 * (this.player.flipX ? -1 : 1));
+  b.setVelocityY(0);
+  // destroy after time
+  this.time.delayedCall(1000, ()=> { if (b) b.destroy(); });
+  this.sound.play('sfx-collect', { volume: progress.volume * 0.6 });
+};
+
+// bullet hits enemy
+LevelScene.prototype.bulletHitEnemy = function(bullet, enemy) {
+  try { bullet.destroy(); } catch(e){}
+  enemy.health = (enemy.health || 1) - 1;
+  if (enemy.health <= 0) {
+    enemy.disableBody(true,true);
+    // small explosion or sound
+    this.sound.play('sfx-hit', { volume: progress.volume * 0.8 });
+  } else {
+    // small knockback
+    enemy.setVelocityY(-100);
+  }
+};
+
+// player hits enemy
+LevelScene.prototype.playerHitEnemy = function(player, enemy) {
+  // reduce HP and respawn to start pos
+  this.cameras.main.shake(140, 0.01);
+  this.hp = Math.max(0, this.hp - 1);
+  updateHeartsUI(this);
+  if (this.hp <= 0) {
+    // reset level: respawn player and reset stars maybe
+    this.sound.play('sfx-hit', { volume: progress.volume });
+    this.time.delayedCall(600, ()=> {
+      // reset player pos and restore HP
+      this.player.setPosition(80, this.scale.height - 120);
+      this.hp = this.maxHP;
+      updateHeartsUI(this);
+      // respawn enemies
+      this.enemies.children.iterate(e => { if (e && e.body) e.enableBody(true, e.x, e.y, true, true); });
+      // respawn stars if needed
+    });
+  }
+};
+
+// collect star
+LevelScene.prototype.collectStar = function(player, star) {
+  star.disableBody(true,true);
+  this.starCount += 1;
+  this.starText.setText(نجوم: ${this.starCount}/${this.levelDef.stars});
+  this.sound.play('sfx-collect', { volume: progress.volume });
+  if (this.starCount >= this.levelDef.stars) {
+    // level complete: unlock next
+    const next = this.levelId + 1;
+    if (next <= LEVELS.length && progress.unlockedLevel < next) {
+      progress.unlockedLevel = next;
+      saveProgress(progress);
+    }
+    // show overlay
+    const w = this.scale.width, h = this.scale.height;
+    const overlay = this.add.rectangle(w/2, h/2, w*0.6, 140, 0x000000, 0.75).setScrollFactor(0);
+    const txt = this.add.text(w/2, h/2 - 10, 'تم إنهاء المستوى! تم فتح المستوى التالي', { fontSize:'20px', color:'#fff' }).setOrigin(0.5).setScrollFactor(0);
+    // stop music softly
+    this.sound.pauseAll();
+    this.time.delayedCall(1400, ()=> {
+      if (this.music && this.music.isPlaying) { /* keep music paused across scenes */ }
+      this.scene.start('LevelSelectScene');
+    });
+  }
+};
+
+/* ------------------ Helper functions for LevelScene ------------------ */
+
+function generatePlatforms(scene, seed, w, h) {
+  // deterministic-ish generator via seed
+  const rng = mulberry32(seed);
+  const count = 3 + Math.floor(rng()*5);
+  for (let i=0;i<count;i++) {
+    const px = 120 + Math.floor(rng() * (w - 240));
+    const py = h - 120 - Math.floor(rng() * (i*60 + 80));
+    const scaleX = 0.6 + rng()*1.6;
+    const p = scene.platforms.create(px, py, 'platform').setScale(scaleX, 1).refreshBody();
+    if (rng() > 0.85) {
+      scene.platforms.create(px+120, py-140, 'platform').setScale(0.7,1).refreshBody();
+    }
+  }
+}
+
+function placeStars(scene, total) {
+  const plats = scene.platforms.getChildren();
+  const pts = plats.map(p => ({ x:p.x, y:p.y - 30 }));
+  // ensure at least total positions
+  for (let i=0;i<total;i++) {
+    const idx = Math.floor(Math.random() * pts.length);
+    const pos = pts[idx] || { x: 200 + i*40, y: scene.scale.height - 140 };
+    const s = scene.stars.create(pos.x + (Math.random()*80 - 40), pos.y, 'star');
+    s.setBounceY(Phaser.Math.FloatBetween(0.2, 0.8));
+  }
+}
+
+function spawnEnemy(scene, idx) {
+  const w = scene.scale.width, h = scene.scale.height;
+  const ex = 300 + idx * 120;
+  const ey = h - 160 - Math.floor(Math.random()*80);
+  const e = scene.enemies.create(ex, ey, 'enemy');
+  e.setBounce(1);
+  e.setCollideWorldBounds(true);
+  e.setVelocity((idx % 2 === 0 ? -1 : 1) * (scene.levelDef.enemySpeed || 80), -30);
+  e.health = 1 + Math.floor((scene.levelDef.enemySpeed || 80) / 100);
+  e.body.setCircle(12, 6, 6);
+}
+
+/* ------------------ Mini-map ------------------ */
+function createMiniMap(scene) {
+  const mapW = 160, mapH = 90;
+  const x = scene.scale.width - mapW - 12, y = scene.scale.height - mapH - 12;
+  const bg = scene.add.rectangle(x, y, mapW, mapH, 0x000000, 0.5).setOrigin(0).setScrollFactor(0);
+  // store references
+  scene._mini = { x, y, w: mapW, h: mapH, bg };
+  // markers group
+  scene._mini.playerMark = scene.add.rectangle(x+8, y+8, 6,6, 0x00ff00).setScrollFactor(0);
+  scene._mini.enemyMarks = [];
+  // initial hide if not enough space
+  scene._mini.playerMark.setVisible(true);
+}
+
+function updateMiniMap(scene) {
+  if (!scene._mini) return;
+  const worldW = scene.scale.width*1.4, worldH = scene.scale.height;
+  const scaleX = scene._mini.w / worldW, scaleY = scene._mini.h / worldH;
+  // update player marker
+  scene._mini.playerMark.x = scene._mini.x + Math.max(4, Math.min(scene._mini.w-4, scene.player.x * scaleX));
+  scene._mini.playerMark.y = scene._mini.y + Math.max(4, Math.min(scene._mini.h-4, scene.player.y * scaleY));
+  // enemies
+  // reuse existing marks
+  let idx = 0;
+  scene.enemies.children.iterate(en => {
+    if (!en || !en.body) return;
+    if (!scene._mini.enemyMarks[idx]) {
+      scene._mini.enemyMarks[idx] = scene.add.rectangle(scene._mini.x+6, scene._mini.y+6, 5,5, 0xff4444).setScrollFactor(0);
+    }
+    scene._mini.enemyMarks[idx].x = scene._mini.x + Math.max(4, Math.min(scene._mini.w-4, en.x * scaleX));
+    scene._mini.enemyMarks[idx].y = scene._mini.y + Math.max(4, Math.min(scene._mini.h-4, en.y * scaleY));
+    idx++;
+  });
+  // hide remaining marks
+  for (let j=idx;j<scene._mini.enemyMarks.length;j++) scene._mini.enemyMarks[j].setVisible(false);
+}
+
+/* ------------------ Touch Controls (mobile) ------------------ */
+function createTouchControls(scene) {
+  // show only on small width or if touch supported
+  if (!scene.sys.game.device.input.touch && window.innerWidth > 900) return;
+  const size = 64;
+  const alpha = 0.22;
+  const left = scene.add.rectangle(70, scene.scale.height - 80, size, size, 0x000000, alpha).setScrollFactor(0).setInteractive();
+  const right = scene.add.rectangle(170, scene.scale.height - 80, size, size, 0x000000, alpha).setScrollFactor(0).setInteractive();
+  const jump = scene.add.rectangle(scene.scale.width - 170, scene.scale.height - 80, size, size, 0x000000, alpha).setScrollFactor(0).setInteractive();
+  const shoot = scene.add.rectangle(scene.scale.width - 70, scene.scale.height - 80, size, size, 0x000000, alpha).setScrollFactor(0).setInteractive();
+  scene.add.text(70, scene.scale.height - 80, '◀', { fontSize:'28px', color:'#fff' }).setOrigin(0.5).setScrollFactor(0);
+  scene.add.text(170, scene.scale.height - 80, '▶', { fontSize:'28px', color:'#fff' }).setOrigin(0.5).setScrollFactor(0);
+  scene.add.text(scene.scale.width - 170, scene.scale.height - 80, '↟', { fontSize:'28px', color:'#fff' }).setOrigin(0.5).setScrollFactor(0);
+  scene.add.text(scene.scale.width - 70, scene.scale.height - 80, '●', { fontSize:'22px', color:'#fff' }).setOrigin(0.5).setScrollFactor(0);
+
+  left.on('pointerdown', ()=> scene.touchLeft = true);
+  left.on('pointerup', ()=> scene.touchLeft = false);
+  left.on('pointerout', ()=> scene.touchLeft = false);
+
+  right.on('pointerdown', ()=> scene.touchRight = true);
+  right.on('pointerup', ()=> scene.touchRight = false);
+  right.on('pointerout', ()=> scene.touchRight = false);
+
+  jump.on('pointerdown', ()=> scene.touchJump = true);
+  jump.on('pointerup', ()=> scene.touchJump = false);
+  jump.on('pointerout', ()=> scene.touchJump = false);
+
+  shoot.on('pointerdown', ()=> scene.touchShoot = true);
+  shoot.on('pointerup', ()=> scene.touchShoot = false);
+  shoot.on('pointerout', ()=> scene.touchShoot = false);
+
+  scene.touchLeft = false; scene.touchRight = false; scene.touchJump = false; scene.touchShoot = false;
+}
+
+/* ------------------ RNG helper ------------------ */
+function mulberry32(a) {
+  return function() {
+    var t = a += 0x6D2B79F5;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+/* Ensure Scenes exist globally for config reference (already passed above) */
+window.BootScene = BootScene;
+window.MainMenu = MainMenu;
+window.SettingsScene = SettingsScene;
+window.LevelSelectScene = LevelSelectScene;
+window.LevelScene = LevelScene;
+
+/* ------------------ End of game code ------------------ */
+
+</script>
+</body>
+</html>
